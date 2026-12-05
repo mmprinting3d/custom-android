@@ -1,0 +1,154 @@
+#!/sbin/sh
+# Initial functions
+interface="${1}"
+updater_fd="${2}"
+ZIP=$3
+ui_print() {
+    echo -en "ui_print ${1}\n" > /proc/self/fd/"${updater_fd}"
+    echo -en "ui_print\n" > /proc/self/fd/"${updater_fd}"
+}
+# Cleanup and extraction
+cd /tmp
+rm -rf META-INF kebab
+unzip -o "$ZIP"
+cd kebab
+chmod 777 *
+oldsize=/efs/kebab/syss
+
+if [ -z `getprop ro.boot.bootloader | grep '[JG][365][317][01]'` ]; then
+    ui_print "! Device is not supported"
+    ui_print "Aborting..."
+    exit
+fi
+
+if [ `getprop ro.boot.bootloader | grep 'G570'` ]; then
+    ui_print "- J5 Prime Detected"
+	syspart=20
+	cacpart=21
+	hidpart=22
+fi
+
+if [ `getprop ro.boot.bootloader | grep 'J330'` ]; then
+    ui_print "- J3 2017 Detected"
+	syspart=19
+	cacpart=20
+	hidpart=21
+fi
+
+ui_print " "
+ui_print " Exynos7570 treble converter"
+ui_print " coded by corsicanu&Ananjaser1211 "
+ui_print " Modded by Asarre "
+ui_print " For J5 Prime / J3 2017 "
+ui_print "Setting up environment..."
+
+if [ -z `./parted /dev/block/mmcblk0 p | grep VENDOR` ]; then
+    ui_print "- VENDOR partition NOT detected"
+	partition=0
+else
+    ui_print "- VENDOR partition detected"
+	partition=1
+fi
+
+if [ -z `cat /etc/recovery.fstab | grep VENDOR` ]; then
+	ui_print "- VENDOR entry NOT present in fstab"
+	recovery=0
+else
+	ui_print "- VENDOR entry present in fstab"
+	recovery=1
+fi
+
+	ui_print "- Calculating original partitions"
+	syss=`./parted /dev/block/mmcblk0 p | grep RESERVED2 | cut -c17-22 | tr 'MB' ' '`
+	syse=`./parted /dev/block/mmcblk0 p | grep SYSTEM | cut -c17-22 | tr 'MB' ' '`
+	cacs=`./parted /dev/block/mmcblk0 p | grep SYSTEM | cut -c17-22| tr 'MB' ' '`
+	cace=`./parted /dev/block/mmcblk0 p | grep CACHE | cut -c17-22| tr 'MB' ' '`
+	hids=`./parted /dev/block/mmcblk0 p | grep CACHE | cut -c17-22| tr 'MB' ' '`
+	hide=`./parted /dev/block/mmcblk0 p | grep CP_DEBUG | cut -c7-16 | tr 'MB' ' '`
+
+if [ $partition = "0" ]; then
+	mount /efs
+	ui_print "- Backing up original partitions"
+	mkdir -p /efs/kebab
+	echo $syss > /efs/kebab/syss
+	echo $syse > /efs/kebab/syse
+	echo $cacs > /efs/kebab/cacs
+	echo $cace > /efs/kebab/cace
+	echo $hids > /efs/kebab/hids
+	echo $hide > /efs/kebab/hide
+umount /efs
+sync
+fi
+
+	umount /system
+	umount /cache
+	umount /hidden
+	umount /vendor
+
+if [ $partition = "0" ]; then
+	ui_print "- patching partitions"
+	cd /tmp/kebab
+	
+	# Load sizes
+	syss=`./parted /dev/block/mmcblk0 p | grep RESERVED2 | cut -c17-22 | tr 'MB' ' '`
+	syse=`./parted /dev/block/mmcblk0 p | grep SYSTEM | cut -c17-22 | tr 'MB' ' '`
+	cacs=`./parted /dev/block/mmcblk0 p | grep SYSTEM | cut -c17-22| tr 'MB' ' '`
+	cace=`./parted /dev/block/mmcblk0 p | grep CACHE | cut -c17-22| tr 'MB' ' '`
+	hids=`./parted /dev/block/mmcblk0 p | grep CACHE | cut -c17-22| tr 'MB' ' '`
+	hide=`./parted /dev/block/mmcblk0 p | grep CP_DEBUG | cut -c7-16 | tr 'MB' ' '`
+	
+	# Cut sizes
+	syse=$(($syse - 100))	
+	cacs=$syse	
+	cace=$(($cacs + 20))	
+	hids=$cace
+	
+	# Format partitions
+	./parted /dev/block/mmcblk0 rm $syspart Yes -s	
+	./parted /dev/block/mmcblk0 rm $cacpart Yes -s
+	./parted /dev/block/mmcblk0 rm $hidpart Yes -s
+	# Make System
+	./parted /dev/block/mmcblk0 mkpart ext4 $syss $syse --s	
+	./parted /dev/block/mmcblk0 name $syspart SYSTEM --s	
+	# Make Cache	
+	./parted /dev/block/mmcblk0 mkpart ext4 $cacs $cace --s	
+	./parted /dev/block/mmcblk0 name $cacpart CACHE --s		
+	# Make Vendor		
+	./parted /dev/block/mmcblk0 mkpart ext4 $hids $hide --s	
+	./parted /dev/block/mmcblk0 name $hidpart VENDOR --s		
+	# Write disk label
+	./parted /dev/block/mmcblk0 set $syspart msftdata on --s	
+	./parted /dev/block/mmcblk0 set $cacpart msftdata on --s			
+	./parted /dev/block/mmcblk0 set $hidpart msftdata on --s
+	
+	mke2fs -b 4096 -T ext4 /dev/block/mmcblk0p$syspart
+	mke2fs -b 4096 -T ext4 /dev/block/mmcblk0p$cacpart
+	mke2fs -b 4096 -T ext4 /dev/block/mmcblk0p$hidpart
+fi
+
+if [ $recovery = "0" ]; then
+	ui_print "- patching recovery"
+	sleep 5
+fi
+
+if [ $partition = "1" ] && [ $recovery = "1" ]; then
+	ui_print " "
+    ui_print " Nothing to patch..."
+	ui_print " You can flash GSI and vendor zip"
+	ui_print " "
+    exit
+fi
+
+ui_print " "
+ui_print " Done!"
+ui_print " Reboot recovery,Then flash any Treble GSI you like."
+ui_print " "
+
+# this lays here because it breaks the output pipe being where it belongs
+if [ $recovery = "0" ]; then
+	cd /tmp/kebab
+	unzip /tmp/kebab/kebab.zip META-INF/com/google/android/* -d /tmp/kebab
+	chmod 755 META-INF/com/google/android/update-binary
+	exec META-INF/com/google/android/update-binary "dummy" "0" /tmp/kebab/kebab.zip
+fi
+sync
